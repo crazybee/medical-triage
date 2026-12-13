@@ -271,9 +271,9 @@ def test_mcp_tool_stores_auth_on_a_project_connection() -> None:
     assert "token" not in str(payload)
     assert module._parse_model_findings('note {"urgency": "standard"}')["urgency"] == "standard"
     assert module._parse_model_findings("no json here") is None
-    a2a = module._a2a_tool("https://example.test/api/projects/demo", "intake")
-    assert a2a.as_dict()["agent_card_path"] == "/agentCard/v1.0"
-    assert a2a.as_dict()["base_url"].endswith("/agents/intake/endpoint/protocols/a2a")
+    a2a = module._a2a_tool("triage-a2a-intake")
+    assert a2a.as_dict()["project_connection_id"] == "triage-a2a-intake"
+    assert "base_url" not in a2a.as_dict()
 
 
 def test_golden_set_matches_the_local_rules() -> None:

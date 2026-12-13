@@ -44,18 +44,14 @@ def _mcp_tool(url: str, connection_id: str, allowed: tuple[str, ...]):
     )
 
 
-def _ensure_mcp_connection(
+def _put_connection(
     account: str,
     resource_group: str,
     project: str,
-    url: str,
-    token: str,
+    name: str,
+    properties: dict,
+    secret: str = "",
 ) -> str:
-    """Store the MCP bearer token in a project connection.
-
-    Foundry rejects Authorization headers on an agent definition. The connection
-    holds the header and is referenced by name from the MCP tool.
-    """
     subscription = subprocess.check_output(
         ["az", "account", "show", "--query", "id", "-o", "tsv"],
         text=True,
@@ -63,19 +59,10 @@ def _ensure_mcp_connection(
     arm_path = (
         f"/subscriptions/{subscription}/resourceGroups/{resource_group}"
         f"/providers/Microsoft.CognitiveServices/accounts/{account}"
-        f"/projects/{project}/connections/{MCP_CONNECTION}"
+        f"/projects/{project}/connections/{name}"
     )
-    body = {
-        "properties": {
-            "authType": "CustomKeys",
-            "category": "RemoteTool",
-            "target": url,
-            "credentials": {"keys": {"Authorization": f"Bearer {token}"}},
-            "metadata": {},
-        }
-    }
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as handle:
-        json.dump(body, handle)
+        json.dump({"properties": properties}, handle)
         body_path = handle.name
     try:
         result = subprocess.run(
@@ -100,11 +87,64 @@ def _ensure_mcp_connection(
     finally:
         os.remove(body_path)
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "MCP connection create failed").replace(
-            token, "***"
-        )
+        detail = (result.stderr or result.stdout or f"{name} connection create failed")
+        if secret:
+            detail = detail.replace(secret, "***")
         raise SystemExit(detail)
-    return MCP_CONNECTION
+    return name
+
+
+def _ensure_mcp_connection(
+    account: str,
+    resource_group: str,
+    project: str,
+    url: str,
+    token: str,
+) -> str:
+    """Store the MCP bearer token in a project connection.
+
+    Foundry rejects Authorization headers on an agent definition. The connection
+    holds the header and is referenced by name from the MCP tool.
+    """
+    return _put_connection(
+        account,
+        resource_group,
+        project,
+        MCP_CONNECTION,
+        {
+            "authType": "CustomKeys",
+            "category": "RemoteTool",
+            "target": url,
+            "credentials": {"keys": {"Authorization": f"Bearer {token}"}},
+            "metadata": {},
+        },
+        secret=token,
+    )
+
+
+def _ensure_a2a_connection(
+    account: str,
+    resource_group: str,
+    project: str,
+    endpoint: str,
+    name: str,
+) -> str:
+    """Point the orchestrator at a specialist through the specialist's own identity."""
+    connection = f"triage-a2a-{name}"
+    return _put_connection(
+        account,
+        resource_group,
+        project,
+        connection,
+        {
+            "authType": "AgenticIdentityToken",
+            "category": "RemoteA2A",
+            "target": agent_endpoint(endpoint, name) + "/protocols/a2a",
+            "audience": "https://ai.azure.com",
+            "credentials": {},
+            "metadata": {},
+        },
+    )
 
 
 def _project_parts(endpoint: str) -> tuple[str, str]:
@@ -117,15 +157,10 @@ def _project_parts(endpoint: str) -> tuple[str, str]:
     return account, project
 
 
-def _a2a_tool(project_endpoint: str, name: str):
+def _a2a_tool(connection_name: str):
     from azure.ai.projects.models import A2ATool
 
-    return A2ATool(
-        base_url=agent_endpoint(project_endpoint, name) + "/protocols/a2a",
-        agent_card_path="/agentCard/v1.0",
-        a2a_version="1.0",
-        send_credentials_for_agent_card=True,
-    )
+    return A2ATool(a2a_version="1.0", project_connection_id=connection_name)
 
 
 def _agent_card(name: str):
@@ -176,6 +211,70 @@ def _publish(client, name: str, instructions: str, model: str, tools: list) -> N
     )
 
 
+def _agent_principal(client, name: str) -> str:
+    from azure.core.rest import HttpRequest
+
+    response = client.send_request(
+        HttpRequest("GET", f"/agents/{name}", params={"api-version": "v1"})
+    )
+    if response.status_code >= 400:
+        raise SystemExit(response.text())
+    principal = json.loads(response.text()).get("instance_identity", {}).get("principal_id", "")
+    if not principal:
+        raise SystemExit(f"{name} has no identity to grant")
+    return principal
+
+
+def _assign_role(principal: str, role: str, scope: str) -> None:
+    result = subprocess.run(
+        [
+            "az",
+            "role",
+            "assignment",
+            "create",
+            "--assignee-object-id",
+            principal,
+            "--assignee-principal-type",
+            "ServicePrincipal",
+            "--role",
+            role,
+            "--scope",
+            scope,
+            "--query",
+            "id",
+            "-o",
+            "tsv",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0 and "RoleAssignmentExists" not in (result.stderr or ""):
+        raise SystemExit(result.stderr or result.stdout or f"could not grant {role}")
+
+
+def _grant_orchestrator_access(client, account: str, resource_group: str, project: str) -> None:
+    """Give each agent identity permission to run, and the orchestrator permission to call them.
+
+    A missing role surfaces as a tool error, not an authorization error.
+    """
+    subscription = subprocess.check_output(
+        ["az", "account", "show", "--query", "id", "-o", "tsv"],
+        text=True,
+    ).strip()
+    account_scope = (
+        f"/subscriptions/{subscription}/resourceGroups/{resource_group}"
+        f"/providers/Microsoft.CognitiveServices/accounts/{account}"
+    )
+    agent_scope = f"{account_scope}/projects/{project}/agents"
+    orchestrator = _agent_principal(client, ORCHESTRATOR)
+    _assign_role(orchestrator, "Foundry User", account_scope)
+    for name in specialist_names():
+        _assign_role(_agent_principal(client, name), "Foundry User", account_scope)
+        _assign_role(orchestrator, "Foundry Agent Consumer", f"{agent_scope}/{name}")
+        print(f"granted {name}")
+
+
 def deploy(
     endpoint: str,
     model: str,
@@ -211,9 +310,15 @@ def deploy(
             ORCHESTRATOR,
             load_instructions("orchestrator.md"),
             model,
-            [_a2a_tool(endpoint, name) for name in specialist_names()],
+            [
+                _a2a_tool(
+                    _ensure_a2a_connection(account, resource_group, project, endpoint, name)
+                )
+                for name in specialist_names()
+            ],
         )
         print(f"updated {ORCHESTRATOR}")
+        _grant_orchestrator_access(client, account, resource_group, project)
         _smoke(client)
     finally:
         client.close()
@@ -233,18 +338,35 @@ def _parse_model_findings(text: str):
 
 
 def _smoke(client) -> None:
-    """Fail the release if the orchestrator does not return JSON."""
+    """Fail the release if the orchestrator does not return JSON.
+
+    A role granted a moment earlier can take a short time to apply, so retry.
+    """
+    import time
+
     openai = client.get_openai_client(agent_name=ORCHESTRATOR)
-    response = openai.responses.create(
-        input=(
-            "Patient age 30. History: none. Symptoms: sore throat and runny nose. "
-            "Return the safety JSON only."
-        )
+    prompt = (
+        "Patient age 30. History: none. Symptoms: sore throat and runny nose. "
+        "Return the safety JSON only."
     )
-    text = getattr(response, "output_text", None) or ""
-    if _parse_model_findings(str(text)) is None:
-        raise SystemExit("orchestrator smoke call did not return urgency JSON")
-    print("smoke ok")
+    last_error = "orchestrator smoke call did not return urgency JSON"
+    for attempt in range(1, 7):
+        try:
+            response = openai.responses.create(input=prompt)
+        except Exception as exc:
+            response_body = getattr(getattr(exc, "response", None), "text", None)
+            last_error = response_body or str(exc)
+            print(f"smoke attempt {attempt} failed")
+            time.sleep(30)
+            continue
+        text = getattr(response, "output_text", None) or ""
+        if _parse_model_findings(str(text)) is not None:
+            print("smoke ok")
+            return
+        last_error = "orchestrator smoke call did not return urgency JSON"
+        print(f"smoke attempt {attempt} returned no urgency JSON")
+        time.sleep(30)
+    raise SystemExit(last_error)
 
 
 def main() -> None:
