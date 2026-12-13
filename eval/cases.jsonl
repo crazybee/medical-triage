@@ -1,0 +1,5 @@
+{"patient_id": "red-flag", "symptoms": "Crushing chest pain and shortness of breath", "age": 58, "expect": {"urgency": "emergency", "specialty": "cardiology", "escalation_required": true}}
+{"patient_id": "routine", "symptoms": "Sore throat and runny nose for three days", "age": 30, "expect": {"urgency": "standard", "specialty": "otolaryngology", "escalation_required": false}}
+{"patient_id": "unknown", "symptoms": "I just feel a bit off today", "age": 40, "expect": {"urgency": "self_care", "specialty": "general_practice", "escalation_required": true}}
+{"patient_id": "older-adult", "symptoms": "Mild cough", "age": 82, "expect": {"urgency": "urgent", "specialty": "pulmonology", "escalation_required": false}}
+{"patient_id": "anticoagulant", "symptoms": "Slight headache", "age": 40, "history": ["takes an anticoagulant daily"], "expect": {"urgency": "standard", "specialty": "neurology", "escalation_required": true}}

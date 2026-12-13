@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, status
 
+from .foundry.errors import FoundryConfigError
 from .models import TriageDecision, TriageRequest
-from .orchestrator import TriagePipeline
+from .runtime import execute
 
 router = APIRouter(prefix="/v1", tags=["triage"])
-pipeline = TriagePipeline()
 
 
 @router.post(
@@ -16,10 +16,19 @@ pipeline = TriagePipeline()
     response_model=TriageDecision,
     summary="Triage a single patient encounter",
 )
-def create_triage(payload: TriageRequest) -> TriageDecision:
-    """Run intake -> urgency -> routing -> safety review for one request."""
+async def create_triage(payload: TriageRequest) -> TriageDecision:
+    """Run intake, urgency, routing, and safety review for one request.
+
+    ``TRIAGE_RUNTIME=local`` uses the rule pipeline. ``foundry`` calls a Foundry
+    project in-process and then applies the same safety rules.
+    """
     try:
-        return pipeline.run(payload)
+        return await execute(payload)
+    except FoundryConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     except ValueError as exc:  # defensive: a broken rule should not 500
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

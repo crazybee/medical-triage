@@ -6,6 +6,7 @@ The package is split into four layers:
 - ``policy``          clinical rules and keyword tables used by the agents
 - ``agents``          one small agent per responsibility
 - ``orchestrator``    runs the agents in order and assembles the decision
+- ``runtime``         local rules, or the in-process Foundry workflow
 """
 
 from .models import (

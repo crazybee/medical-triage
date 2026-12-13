@@ -6,13 +6,15 @@ Usage:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from triage import TriagePipeline, TriageRequest  # noqa: E402
+from triage import TriageRequest  # noqa: E402
+from triage.runtime import execute  # noqa: E402
 
 REQUEST = TriageRequest(
     patient_id="demo-001",
@@ -24,7 +26,7 @@ REQUEST = TriageRequest(
 
 
 def main() -> None:
-    decision = TriagePipeline().run(REQUEST)
+    decision = asyncio.run(execute(REQUEST))
     print(json.dumps(decision.model_dump(mode="json"), indent=2))
 
 

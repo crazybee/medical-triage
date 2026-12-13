@@ -31,14 +31,34 @@ def _get_float(name: str, default: float) -> float:
         return default
 
 
+_RUNTIMES = {"local", "foundry"}
+
+
+def _require_runtime(name: str) -> str:
+    runtime = name.strip().lower()
+    if runtime not in _RUNTIMES:
+        allowed = ", ".join(sorted(_RUNTIMES))
+        raise ValueError(f"TRIAGE_RUNTIME must be one of: {allowed}")
+    return runtime
+
+
 @dataclass(frozen=True)
 class Settings:
-    """Values the safety review uses to decide when a human is needed."""
+    """Process settings for the local rule pipeline and the Foundry runtime."""
 
     app_name: str = "multi-agent-triage"
     log_level: str = "INFO"
     min_confidence: float = 0.6
     require_human_for_emergency: bool = True
+    runtime: str = "local"
+    foundry_project_endpoint: str = ""
+    foundry_model: str = ""
+    foundry_agent_name: str = "triage-orchestrator"
+    mcp_token: str = ""
+    azure_search_endpoint: str = ""
+    azure_search_index: str = "triage-guidelines"
+    content_safety_endpoint: str = ""
+    applicationinsights_connection_string: str = ""
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -50,6 +70,17 @@ class Settings:
                 "TRIAGE_REQUIRE_HUMAN_FOR_EMERGENCY",
                 cls.require_human_for_emergency,
             ),
+            runtime=_require_runtime(os.getenv("TRIAGE_RUNTIME", cls.runtime)),
+            foundry_project_endpoint=os.getenv("FOUNDRY_PROJECT_ENDPOINT", "").strip(),
+            foundry_model=os.getenv("FOUNDRY_MODEL", "").strip(),
+            foundry_agent_name=os.getenv("FOUNDRY_AGENT_NAME", cls.foundry_agent_name).strip(),
+            mcp_token=os.getenv("TRIAGE_MCP_TOKEN", "").strip(),
+            azure_search_endpoint=os.getenv("AZURE_SEARCH_ENDPOINT", "").strip(),
+            azure_search_index=os.getenv("AZURE_SEARCH_INDEX", cls.azure_search_index).strip(),
+            content_safety_endpoint=os.getenv("CONTENT_SAFETY_ENDPOINT", "").strip(),
+            applicationinsights_connection_string=os.getenv(
+                "APPLICATIONINSIGHTS_CONNECTION_STRING", ""
+            ).strip(),
         )
 
 
