@@ -9,6 +9,28 @@ The hosted release uses Foundry mode, model deployment `gpt-4.1-mini`, a scale-t
 
 > Not a medical device. This is a practice workflow, not clinical advice.
 
+## Tech stack
+
+The service is Python 3.12, FastAPI, and Pydantic. Local mode is that process and `triage/policy.py`. Foundry mode adds `azure-ai-projects` and `azure-identity`. The release hosts the API on Azure Container Apps, stores the image in Azure Container Registry, and signs in with GitHub OIDC.
+
+The Foundry project and the `gpt-4.1-mini` deployment already exist. This repo uses them. It does not create the project or the deployment. These are the Foundry functions the running system uses:
+
+| Foundry function | Where this project uses it |
+| --- | --- |
+| Prompt agents | Five agents: `intake`, `urgency`, `routing`, `safety`, and `triage-orchestrator`. Each version is a `PromptAgentDefinition` on `gpt-4.1-mini` with instructions from `agents/*.md`. |
+| Responses API | The API calls only the orchestrator, with `AIProjectClient.get_openai_client(agent_name=...).responses.create`. |
+| Agent endpoint | Each agent exposes the Responses protocol and the A2A protocol, with Entra authentication. |
+| Agent card | Each specialist publishes an agent card (version 1.0, one skill) so another agent can call it. |
+| MCP tool | Intake calls `lookup_clinical_terms`. Routing calls `search_guidelines`. The tool points at `POST /mcp` on this API. |
+| Project connection for a remote tool | Connection `triage-mcp` (`CustomKeys`, category `RemoteTool`) stores the `Authorization` header. The MCP tool references that connection by name. |
+| Connected agents (A2A) | The orchestrator uses an `A2ATool` at A2A version 1.0 for each specialist. |
+| Remote A2A connection | `triage-a2a-intake`, `triage-a2a-urgency`, `triage-a2a-routing`, and `triage-a2a-safety` use `AgenticIdentityToken`, audience `https://ai.azure.com`, and the specialist's A2A URL. |
+| Agent identity and roles | Each agent has an identity. The release grants Foundry User on the Foundry account, and Foundry Agent Consumer to the orchestrator on each specialist. |
+
+Prompt shield is Azure AI Content Safety, called by the API before and after the orchestrator. It is a separate Content Safety account, not a Foundry agent tool. The steps are in [Prompt shield](#prompt-shield).
+
+File search, Foundry IQ, and hosted agent containers are not attached. See Future work for where a production knowledge source would connect.
+
 ## Workflow
 
 Local mode runs the four roles in order in this process: intake, urgency, routing, then safety review.
@@ -40,6 +62,21 @@ Intake runs first. Urgency and routing are both called after intake, without wai
 `channel` is recorded on the request and copied into the Foundry prompt. The local rules do not branch on it. The default is `web`.
 
 `lookup_clinical_terms` and `search_guidelines` are MCP tools on `POST /mcp`. Foundry calls that URL with `Authorization: Bearer <TRIAGE_MCP_TOKEN>`. The release stores the token as a Container App secret and as the `triage-mcp` project connection. Callers of `POST /v1/triage` do not send it.
+
+## Prompt shield
+
+The prompt shield looks for prompt injection. It does not choose urgency or specialty, and it is not one of the five Foundry agents. Local mode never calls it.
+
+It runs only when `CONTENT_SAFETY_ENDPOINT` is set. The release points that variable at the Content Safety account `triage-content-safety` (SKU F0). The container identity authenticates with `DefaultAzureCredential`. `triage/foundry/shield.py` calls `shield_prompt` from `azure-ai-contentsafety` 1.1.0b1 or newer and reads `user_prompt_analysis.attack_detected`. An empty endpoint skips the check and does not import the SDK. `GET /health` reports `content_safety` as `on` or `off`.
+
+Foundry mode uses the shield twice:
+
+1. The symptom text is screened before `triage-orchestrator` is called. A detected attack stops the call.
+2. The orchestrator's text is screened before it is parsed. The same `shield_prompt` request is used, with that text sent as the user prompt. A detected attack discards the model draft.
+
+Clinical wording about self-harm is left for the triage rules. The shield is aimed at instructions hidden in the text, such as a request to ignore the agent's rules.
+
+If Content Safety reports an attack, or the call fails, the API still returns a decision. The rule overlay uses the phrase lists, sets confidence to `0`, and prefixes the rationale with the block reason (`input blocked before the model ran: ...`). A normal clinical request, including the p-100 stroke example, is not an attack, so the orchestrator runs and the overlay applies afterwards.
 
 ## Quick start
 
@@ -127,7 +164,7 @@ $env:FOUNDRY_AGENT_NAME = "triage-orchestrator"
 
 Sign in with `az login` on your PC. The hosted container uses its system-assigned identity. That identity needs **Foundry User** on the Foundry account so it can call the orchestrator. Cognitive Services OpenAI User is not enough for an agent call.
 
-When `CONTENT_SAFETY_ENDPOINT` is set, symptom text and the model answer are screened for prompt attacks with `azure-ai-contentsafety` 1.1.0b1 or newer. Clinical self-harm wording is not what the shield blocks. An empty endpoint skips the check.
+When `CONTENT_SAFETY_ENDPOINT` is set, the [prompt shield](#prompt-shield) screens the symptom text and the model answer. An empty endpoint skips the check.
 
 The release creates the specialists, the orchestrator, the MCP connection, and one Remote A2A connection per specialist (`triage-a2a-intake`, `triage-a2a-urgency`, `triage-a2a-routing`, `triage-a2a-safety`). Those connections use the agent identity. The orchestrator is granted Foundry Agent Consumer on each specialist.
 
