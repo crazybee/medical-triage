@@ -7,4 +7,6 @@
 tests
 scripts
 *.md
+!knowledge/
+!knowledge/**
 .env
