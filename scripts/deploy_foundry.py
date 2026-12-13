@@ -121,9 +121,26 @@ def _a2a_tool(project_endpoint: str, name: str):
     from azure.ai.projects.models import A2ATool
 
     return A2ATool(
-        base_url=agent_endpoint(project_endpoint, name),
+        base_url=agent_endpoint(project_endpoint, name) + "/protocols/a2a",
+        agent_card_path="/agentCard/v1.0",
         a2a_version="1.0",
         send_credentials_for_agent_card=True,
+    )
+
+
+def _agent_card(name: str):
+    from azure.ai.projects.models import AgentCard, AgentCardSkill
+
+    return AgentCard(
+        version="1.0",
+        description=f"Demo triage {name} agent. Not a medical device.",
+        skills=[
+            AgentCardSkill(
+                id=name,
+                name=name,
+                description=f"Run the {name} step of the triage pipeline.",
+            )
+        ],
     )
 
 
@@ -148,6 +165,7 @@ def _publish(client, name: str, instructions: str, model: str, tools: list) -> N
     )
     client.agents.update_details(
         name,
+        agent_card=_agent_card(name),
         agent_endpoint=AgentEndpointConfig(
             protocol_configuration=ProtocolConfiguration(
                 responses=ResponsesProtocolConfiguration(),
