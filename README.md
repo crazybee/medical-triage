@@ -1,28 +1,45 @@
 # multi-agent-triage
 
-A small, deterministic **multi-agent clinical triage** pipeline exposed as a
-FastAPI service. Four specialised agents hand work down the line and leave a
-full audit trail:
+A demo clinical triage API. It is a FastAPI service with two runtimes and the same `POST /v1/triage` contract.
 
+- `TRIAGE_RUNTIME=local` (the default) runs intake, urgency, routing, and safety review in this process. Every rule is in `triage/policy.py`. No API keys and no Azure calls.
+- `TRIAGE_RUNTIME=foundry` screens the text, calls the `triage-orchestrator` prompt agent in a Microsoft Foundry project, then applies those rules again. The orchestrator calls `intake`, `urgency`, `routing`, and `safety` inside the project. The API does not run those four specialists itself.
+
+The hosted release uses Foundry mode, model deployment `gpt-4.1-mini`, a scale-to-zero Container App, and Content Safety F0. There is no Application Insights and no Azure AI Search.
+
+> Not a medical device. This is a practice workflow, not clinical advice.
+
+## Workflow
+
+Local mode runs the four roles in order in this process: intake, urgency, routing, then safety review.
+
+Foundry mode is the path the container runs:
+
+```mermaid
+flowchart TD
+  caller[Caller] --> triage["POST /v1/triage"]
+  triage --> inputShield[Shield symptom text]
+  inputShield -->|blocked| overlay[Rule overlay]
+  inputShield -->|clear| orchestrator[triage-orchestrator]
+  orchestrator --> intake[intake]
+  intake --> lookup[lookup_clinical_terms]
+  lookup --> policy["triage/policy.py"]
+  intake --> urgency[urgency]
+  intake --> routing[routing]
+  routing --> search[search_guidelines]
+  search --> knowledge["knowledge/*.md"]
+  urgency --> safety[safety]
+  routing --> safety
+  safety --> outputShield[Shield the model answer]
+  outputShield --> overlay
+  overlay --> decision[Decision]
 ```
-intake ──▶ urgency ──▶ routing ──▶ safety review ──▶ decision
-  │           │            │              │
-  │           │            │              └─ human-in-the-loop guardrails
-  │           │            └─ specialty + patient next steps
-  │           └─ one of emergency / urgent / standard / self_care
-  └─ normalised text + matched clinical phrases
-```
 
-Two runtimes share the same HTTP contract:
+Intake runs first. Urgency and routing are both called after intake, without waiting for each other. Routing searches the guideline notes. Safety sees the earlier JSON and is the only specialist output returned to the API. The overlay then keeps red flags at emergency, asks a clinician to confirm an emergency, and escalates when confidence is below `0.6` or the history is high risk.
 
-- `TRIAGE_RUNTIME=local` (the default) is offline. Every rule lives in
-  `triage/policy.py`. No API keys and no Azure calls.
-- `TRIAGE_RUNTIME=foundry` runs the same four roles in-process with Microsoft
-  Agent Framework against a Foundry project, then applies those rules again so
-  a model cannot clear a red flag.
+`channel` is recorded on the request and copied into the Foundry prompt. The local rules do not branch on it. The default is `web`.
 
-> Not a medical device. This is a starting point for a triage workflow, not
-> clinical advice.
+`lookup_clinical_terms` and `search_guidelines` are MCP tools on `POST /mcp`. Foundry calls that URL with `Authorization: Bearer <TRIAGE_MCP_TOKEN>`. The release stores the token as a Container App secret and as the `triage-mcp` project connection. Callers of `POST /v1/triage` do not send it.
 
 ## Quick start
 
@@ -37,7 +54,11 @@ pytest          # run the test suite
 python app.py   # serve on http://127.0.0.1:8000
 ```
 
-Interactive API docs: <http://127.0.0.1:8000/docs>
+Interactive API docs: <http://127.0.0.1:8000/docs>. The default example is the p-100 encounter below.
+
+Try it without the server: `python scripts/smoke.py`
+
+Score the checked-in cases: `python scripts/evaluate.py`
 
 ## API
 
@@ -53,13 +74,15 @@ Interactive API docs: <http://127.0.0.1:8000/docs>
 }
 ```
 
+Local mode answers from the phrase lists. Slurred speech and face drooping are emergency terms, the specialty is neurology, and an anticoagulant is high-risk history, so the case is escalated for a clinician:
+
 ```json
 {
   "patient_id": "p-100",
   "urgency": "emergency",
   "specialty": "neurology",
   "rationale": "red-flag symptom(s): slurred speech, face drooping | review: emergency dispositions always need clinician confirmation; high-risk history: anticoagulant",
-  "actions": ["Call your local emergency number (e.g. 112 / 911) now", "..."],
+  "actions": ["Call your local emergency number (e.g. 112 / 911) now", "A clinician must confirm the emergency disposition immediately"],
   "confidence": 0.93,
   "escalation_required": true,
   "reviewed": true,
@@ -69,22 +92,24 @@ Interactive API docs: <http://127.0.0.1:8000/docs>
 }
 ```
 
-`GET /health` returns a liveness probe and the active runtime (`local` or `foundry`).
+Foundry mode returns the safety agent's rationale, then appends the same review notes. The trace names `triage-orchestrator` and `safety_review`. A blocked or failed content-safety check skips the model, keeps the rule urgency, and sets confidence to `0`.
 
-Try it without the server: `python scripts/smoke.py`
+`GET /health` returns `status`, `service`, `runtime` (`local` or `foundry`), `content_safety` (`on` or `off`), and `foundry_agent` when the runtime is Foundry.
 
-Score the checked-in cases: `python scripts/evaluate.py`
+Missing Foundry settings return 503. A rejected request returns 422.
+
+## Knowledge and ground truth
+
+| Source | What it controls |
+| --- | --- |
+| `triage/policy.py` | Phrase lists for urgency, specialty, high-risk history, and actions. `lookup_clinical_terms` returns only these matches. |
+| `knowledge/*.md` | Guideline notes. `search_guidelines` ranks them by word overlap and returns a short snippet. The image build includes this folder. |
+| `agents/*.md` | Instructions published to the five Foundry agents. They tell the model to call the tools and to return JSON. |
+| `eval/cases.jsonl` | Labeled cases for `scripts/evaluate.py`. Each line has a request and the expected urgency, specialty, and escalation flag. |
+
+The overlay has the last word on emergency, clinician confirmation, and low confidence. Editing a prompt or a guideline file does not turn a red flag into a routine case.
 
 ## Foundry mode
-
-Foundry mode does not run the four specialists in this process. It calls the
-`triage-orchestrator` prompt agent in your Foundry project. That agent calls
-`intake`, `urgency`, `routing`, and `safety` as connected agents (A2A) inside
-the project. Urgency and routing are both called after intake. The API then
-applies the same rule overlay as local mode.
-
-`POST /mcp` serves the phrase-lookup and guideline tools. It rejects requests
-that do not send `Authorization: Bearer <TRIAGE_MCP_TOKEN>`.
 
 ```powershell
 $env:TRIAGE_RUNTIME = "foundry"
@@ -94,33 +119,23 @@ $env:FOUNDRY_AGENT_NAME = "triage-orchestrator"
 .venv\Scripts\python.exe app.py
 ```
 
-Sign in with `az login` on your PC. The hosted container uses its managed
-identity instead. Foundry and the API stay on the public internet so your PC
-and the agents' tool calls can both reach them. The boundary is that identity
-and the MCP bearer token, not a private network.
+Sign in with `az login` on your PC. The hosted container uses its system-assigned identity. That identity needs **Foundry User** on the Foundry account so it can call the orchestrator. Cognitive Services OpenAI User is not enough for an agent call.
 
-`/health` reports `runtime` and whether `content_safety` is `on`. When
-`CONTENT_SAFETY_ENDPOINT` is set, symptom text and the model answer are screened
-for prompt attacks. Clinical self-harm wording is not blocked.
+When `CONTENT_SAFETY_ENDPOINT` is set, symptom text and the model answer are screened for prompt attacks with `azure-ai-contentsafety` 1.1.0b1 or newer. Clinical self-harm wording is not what the shield blocks. An empty endpoint skips the check.
 
-If Foundry settings are missing, the API returns 503. `TRIAGE_RUNTIME=local`
-does not call the project.
+The release creates the specialists, the orchestrator, the MCP connection, and one Remote A2A connection per specialist (`triage-a2a-intake`, `triage-a2a-urgency`, `triage-a2a-routing`, `triage-a2a-safety`). Those connections use the agent identity. The orchestrator is granted Foundry Agent Consumer on each specialist.
 
 ## GitHub Actions
 
-`.github/workflows/ci.yml` runs `pytest` and does not log in to Azure.
+`.github/workflows/ci.yml` runs `pytest` on push and pull request. It does not log in to Azure.
 
-`.github/workflows/release.yml` runs on push to `main` or `master`, and when
-started by hand. It signs in with OIDC and deploys:
+`.github/workflows/release.yml` runs on push to `main` or `master`, and when started by hand. The job uses the GitHub environment `production`. It signs in with OIDC and deploys:
 
-- resource group `rg-triage-demo`
-- Azure Container Registry Basic (about $5 per month; this is the main new cost)
-- a scale-to-zero Container App
-- Content Safety F0 (free tier)
-- the five prompt agents and a smoke call to the orchestrator
-
-Container Apps idle usage stays in the consumption free grant for a light demo.
-There is no Application Insights and no Azure AI Search.
+- resource group `rg-triage-demo`, in the same region as the Foundry account
+- Azure Container Registry Basic
+- Container Apps environment `triage-env` and app `triage-api` (external ingress, port 8000, minimum replicas 0)
+- Content Safety account `triage-content-safety` on the F0 SKU
+- the five prompt agents, their connections, and a smoke call to the orchestrator
 
 The workflow reads these repository variables. Keep the real values there:
 
@@ -131,45 +146,39 @@ The workflow reads these repository variables. Keep the real values there:
 | `FOUNDRY_RESOURCE_GROUP` | `<resource-group-that-holds-the-foundry-account>` |
 | `ACR_NAME` | `<globally-unique-registry-name>` |
 
-Before the first release, create a GitHub OIDC app once (the workflow cannot
-log in before this exists) and store `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and
-`AZURE_SUBSCRIPTION_ID` as repository secrets:
+`FOUNDRY_MODEL` is `gpt-4.1-mini` in the workflow. The model deployment is not created by the release.
 
-```powershell
-az ad app create --display-name triage-github
-# federated credential subject, matching the branch you release from:
-# repo:<org>/<repo>:ref:refs/heads/master
-# or repo:<org>/<repo>:ref:refs/heads/main
-# grant the app Contributor on the subscription or on rg-triage-demo
-```
+Repository secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`.
 
-The service remains a demo, not a medical device. Image generation, speech,
-fine-tuning, and private networking are still outside this lab.
+The federated credential must match the token for environment `production`. When GitHub puts unique identifiers in the subject, it looks like `repo:<org>@<org-id>/<repo>@<repo-id>:environment:production`. A subject that only names the repository and branch will not match this job.
+
+The GitHub app needs Contributor and User Access Administrator on `rg-triage-demo`, and Foundry User plus permission to assign roles on the Foundry account. The host script grants the container identity AcrPull, Cognitive Services OpenAI User, Foundry User on the Foundry account, and Cognitive Services User on the Content Safety account.
 
 ## Layout
 
 | Path | Purpose |
 | --- | --- |
 | `app.py` | FastAPI app, `/health`, `uvicorn` entry point |
-| `triage/models.py` | Pydantic contracts: request, decision, trace |
+| `triage/api.py` | `POST /v1/triage` |
+| `triage/mcp_http.py` | Bearer-protected `POST /mcp` |
+| `triage/models.py` | Request, decision, and trace contracts |
 | `triage/policy.py` | Red-flag terms, specialty tables, action text |
-| `triage/agents/` | `intake`, `urgency`, `routing`, `safety_review` |
-| `triage/orchestrator.py` | Ordering, merging, decision assembly |
-| `triage/runtime.py` | Chooses local rules or the Foundry workflow |
-| `triage/foundry/` | Orchestrator client, tools, safety overlay |
-| `triage/mcp_http.py` | Bearer-protected MCP tools for the Foundry agents |
-| `agents/` | Prompt-agent instructions and the orchestrator graph |
-| `knowledge/` | Demo guideline snippets for search |
+| `triage/agents/` | Local intake, urgency, routing, and safety review |
+| `triage/orchestrator.py` | Local ordering and decision assembly |
+| `triage/runtime.py` | Chooses local rules or Foundry |
+| `triage/foundry/` | Orchestrator client, shield, parser, and rule overlay |
+| `agents/` | Foundry prompt-agent instructions |
+| `knowledge/` | Guideline notes copied into the image |
 | `eval/cases.jsonl` | Golden cases for `scripts/evaluate.py` |
-| `triage/api.py` | HTTP router |
-| `triage/config.py` | Env-driven settings |
+| `scripts/release_host.sh` | Container image, registry, Content Safety, and roles |
+| `scripts/deploy_foundry.py` | Agents, MCP connection, A2A connections, and smoke call |
 | `tests/` | Pipeline, HTTP contract, and offline Foundry tests |
 
-## Adding an agent
+## Adding a local agent
 
-Implement `BaseAgent.handle` and append it to `TriagePipeline(agents=[...])`.
-Return a dict of findings; a `_notes` key is recorded on the trace instead of
-the findings. Agents must never downgrade an emergency.
+Implement `BaseAgent.handle` and append it to `TriagePipeline(agents=[...])`. Return a dict of findings. A `_notes` key is stored on the trace. Agents must not downgrade an emergency. `SafetyReviewAgent` stays last.
+
+A new Foundry specialist is a markdown file under `agents/`, an entry in `agents/catalog.py`, and a republish from the release workflow.
 
 ## Configuration
 
@@ -177,32 +186,13 @@ Copy `.env.example` to `.env`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TRIAGE_RUNTIME` | `local` | `local` rules, or `foundry` for the Agent Framework path |
+| `TRIAGE_RUNTIME` | `local` | `local` rules, or `foundry` to call the orchestrator |
 | `TRIAGE_MIN_CONFIDENCE` | `0.6` | Below this, a human reviews the decision |
 | `TRIAGE_REQUIRE_HUMAN_FOR_EMERGENCY` | `true` | Emergencies always need clinician sign-off |
 | `TRIAGE_LOG_LEVEL` | `INFO` | Uvicorn log level |
 | `FOUNDRY_PROJECT_ENDPOINT` | empty | Foundry project endpoint. Required for `foundry` |
-| `FOUNDRY_MODEL` | empty | Chat deployment name. Required for `foundry` |
-| `FOUNDRY_AGENT_NAME` | `triage-orchestrator` | Foundry agent the API calls |
+| `FOUNDRY_MODEL` | empty | Chat deployment name, `gpt-4.1-mini` in the release |
+| `FOUNDRY_AGENT_NAME` | `triage-orchestrator` | Agent the API calls |
 | `TRIAGE_MCP_TOKEN` | empty | Bearer token required by `POST /mcp` |
-| `AZURE_SEARCH_ENDPOINT` | empty | When set, guideline search uses this index |
-| `CONTENT_SAFETY_ENDPOINT` | empty | When set, screen symptom text for prompt attacks |
-| `APPLICATIONINSIGHTS_CONNECTION_STRING` | empty | When set, export Foundry traces |
-
-## Swapping in another local agent
-
-The rule pipeline only depends on `BaseAgent`, so a local stand-in can sit next
-to the rule-based ones:
-
-```python
-class LlmUrgencyAgent(BaseAgent):
-    name = "urgency"
-
-    def handle(self, ctx):
-        # call your model, then return the same keys the rule agent returns
-        return {"urgency": ..., "confidence": ..., "rationale": ...}
-```
-
-Keep `SafetyReviewAgent` last: it is what enforces the guardrails regardless of
-which agents produced the draft. Foundry mode does this itself after the model
-workflow returns.
+| `CONTENT_SAFETY_ENDPOINT` | empty | When set, screen text for prompt attacks |
+| `APPLICATIONINSIGHTS_CONNECTION_STRING` | empty | When set, export traces. The release leaves this empty |
