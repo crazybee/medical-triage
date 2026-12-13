@@ -13,6 +13,19 @@ def client() -> TestClient:
     return TestClient(app)
 
 
+def test_openapi_uses_the_sample_encounter(client: TestClient) -> None:
+    schema = client.get("/openapi.json").json()
+    example = schema["components"]["schemas"]["TriageRequest"]["example"]
+
+    assert example == {
+        "patient_id": "p-100",
+        "symptoms": "Sudden slurred speech and face drooping",
+        "age": 66,
+        "channel": "web",
+        "history": ["takes an anticoagulant"],
+    }
+
+
 def test_health(client: TestClient) -> None:
     response = client.get("/health")
 

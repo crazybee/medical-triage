@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Urgency(str, Enum):
@@ -28,6 +28,18 @@ class Channel(str, Enum):
 
 class TriageRequest(BaseModel):
     """One patient encounter submitted to the pipeline."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "patient_id": "p-100",
+                "symptoms": "Sudden slurred speech and face drooping",
+                "age": 66,
+                "channel": "web",
+                "history": ["takes an anticoagulant"],
+            }
+        }
+    )
 
     patient_id: str = Field(min_length=1, max_length=64)
     symptoms: str = Field(min_length=3, max_length=4000)

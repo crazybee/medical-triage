@@ -7,6 +7,7 @@ python-dotenv>=1.0
 agent-framework-foundry
 agent-framework-orchestrations
 azure-identity
-azure-ai-contentsafety
+# 1.0.0 has no prompt-shield API. 1.1.0b1 adds ShieldPromptOptions.
+azure-ai-contentsafety>=1.1.0b1
 azure-search-documents
 azure-monitor-opentelemetry>=1.8.10,<2
