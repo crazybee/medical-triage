@@ -5,15 +5,40 @@ A demo clinical triage API. It is a FastAPI service with two runtimes and the sa
 - `TRIAGE_RUNTIME=local` (the default) runs intake, urgency, routing, and safety review in this process. Every rule is in `triage/policy.py`. No API keys and no Azure calls.
 - `TRIAGE_RUNTIME=foundry` screens the text, calls the `triage-orchestrator` prompt agent in a Microsoft Foundry project, then applies those rules again. The orchestrator calls `intake`, `urgency`, `routing`, and `safety` inside the project. The API does not run those four specialists itself.
 
-The hosted release uses Foundry mode, model deployment `gpt-4.1-mini`, a scale-to-zero Container App, and Content Safety F0. There is no Application Insights and no Azure AI Search.
+The hosted release uses Foundry mode, model deployment `gpt-4.1-mini`, a scale-to-zero Container App, and Content Safety F0. It does not provision Application Insights or an Azure AI Search service.
 
 > Not a medical device. This is a practice workflow, not clinical advice.
 
 ## Tech stack
 
-The service is Python 3.12, FastAPI, and Pydantic. Local mode is that process and `triage/policy.py`. Foundry mode adds `azure-ai-projects` and `azure-identity`. The release hosts the API on Azure Container Apps, stores the image in Azure Container Registry, and signs in with GitHub OIDC.
+### Application
 
-The Foundry project and the `gpt-4.1-mini` deployment already exist. This repo uses them. It does not create the project or the deployment. These are the Foundry functions the running system uses:
+| Piece | Role in this repo |
+| --- | --- |
+| Python 3.12 | Runtime for the API image and for CI. `pyproject.toml` allows 3.11 or newer. |
+| FastAPI | HTTP API: `POST /v1/triage`, `POST /mcp`, `GET /health`, and the OpenAPI page at `/docs`. |
+| Uvicorn | Serves `app:app` on port 8000. Local `python app.py` uses reload. The container runs Uvicorn without reload. |
+| Pydantic v2 | Request, decision, and trace models in `triage/models.py`, including the p-100 example on the docs page. |
+| python-dotenv | `triage/config.py` loads a local `.env`. The container receives the same settings as environment variables. |
+| pytest and httpx | CI installs `requirements-dev.txt` and runs `pytest`. HTTP tests use FastAPI's `TestClient`, which runs on httpx. |
+| Ruff | Configured in `pyproject.toml` (line length 100). It is a local lint tool. CI does not install or run it. |
+
+Local mode is this process plus the phrase lists in `triage/policy.py`. It does not import the Azure SDKs.
+
+### Azure hosting
+
+| Piece | Role in this repo |
+| --- | --- |
+| Docker | `Dockerfile` builds `python:3.12-slim`, installs `requirements.txt`, and copies the app, agent instructions, and `knowledge/`. |
+| Azure Container Registry | Basic registry. The release pushes `triage:<git-sha>` and the Container App pulls it with its system identity (`AcrPull`). |
+| Azure Container Apps | App `triage-api` in environment `triage-env`, external ingress, target port 8000, minimum replicas 0. |
+| Microsoft Entra ID | The container and each Foundry agent use a managed identity. `DefaultAzureCredential` from `azure-identity` signs those calls. GitHub Actions signs in with OIDC. No client secret is stored in the repo. |
+| Azure AI Content Safety | Account `triage-content-safety`, SKU F0. The API calls `shield_prompt`. Details are in [Prompt shield](#prompt-shield). |
+| GitHub Actions | `ci.yml` runs the tests. `release.yml` deploys the host and the Foundry agents. |
+
+### Microsoft Foundry
+
+The Foundry project and the `gpt-4.1-mini` deployment already exist. This repo uses them. It does not create the project or the deployment. `azure-ai-projects` is the client. The release job installs it for the agent publish step, and the API image gets it with the Agent Framework packages. The hosted `POST /v1/triage` path uses the functions below:
 
 | Foundry function | Where this project uses it |
 | --- | --- |
@@ -28,6 +53,16 @@ The Foundry project and the `gpt-4.1-mini` deployment already exist. This repo u
 | Agent identity and roles | Each agent has an identity. The release grants Foundry User on the Foundry account, and Foundry Agent Consumer to the orchestrator on each specialist. |
 
 Prompt shield is Azure AI Content Safety, called by the API before and after the orchestrator. It is a separate Content Safety account, not a Foundry agent tool. The steps are in [Prompt shield](#prompt-shield).
+
+### Other libraries in the image
+
+These packages are installed from `requirements.txt`. Each one has a code path. The hosted triage request uses the Foundry table above, not these three.
+
+| Package | What the code does with it |
+| --- | --- |
+| `agent-framework-foundry` and `agent-framework-orchestrations` | `triage/foundry/workflow.py` can build an in-process sequential workflow: a `FoundryChatClient` plus one Agent Framework agent per role, run with `SequentialBuilder`. `POST /v1/triage` does not call that module. It calls the published prompt agents. |
+| `azure-search-documents` | `query_guidelines` can query an Azure AI Search index when a caller passes an endpoint. `POST /mcp` does not pass one, so `search_guidelines` ranks the markdown files in `knowledge/`. The release does not create a search service. |
+| `azure-monitor-opentelemetry` | `triage/foundry/tracing.py` calls `configure_azure_monitor` when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set, and appends a note to the rationale if that setup fails. The release leaves the variable empty, so no traces are exported. |
 
 File search, Foundry IQ, and hosted agent containers are not attached. See Future work for where a production knowledge source would connect.
 
