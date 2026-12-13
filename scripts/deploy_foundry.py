@@ -201,10 +201,21 @@ def deploy(
         client.close()
 
 
+def _parse_model_findings(text: str):
+    """Load the parser file directly so the deploy job does not import the app."""
+    import importlib.util
+
+    path = ROOT / "triage" / "foundry" / "parser.py"
+    spec = importlib.util.spec_from_file_location("triage_foundry_parser", path)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"could not load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.parse_model_findings(text)
+
+
 def _smoke(client) -> None:
     """Fail the release if the orchestrator does not return JSON."""
-    from triage.foundry.parser import parse_model_findings
-
     openai = client.get_openai_client(agent_name=ORCHESTRATOR)
     response = openai.responses.create(
         input=(
@@ -213,7 +224,7 @@ def _smoke(client) -> None:
         )
     )
     text = getattr(response, "output_text", None) or ""
-    if parse_model_findings(str(text)) is None:
+    if _parse_model_findings(str(text)) is None:
         raise SystemExit("orchestrator smoke call did not return urgency JSON")
     print("smoke ok")
 

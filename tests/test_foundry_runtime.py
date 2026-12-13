@@ -269,6 +269,8 @@ def test_mcp_tool_stores_auth_on_a_project_connection() -> None:
     assert payload["server_url"] == "https://example.test/mcp"
     assert "headers" not in payload
     assert "token" not in str(payload)
+    assert module._parse_model_findings('note {"urgency": "standard"}')["urgency"] == "standard"
+    assert module._parse_model_findings("no json here") is None
 
 
 def test_golden_set_matches_the_local_rules() -> None:
