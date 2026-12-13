@@ -69,6 +69,8 @@ SAFETY_ID="$(az cognitiveservices account show --name "$SAFETY_NAME" --resource-
 
 az role assignment create --assignee "$PRINCIPAL" --role AcrPull --scope "$ACR_ID" --output none || true
 az role assignment create --assignee "$PRINCIPAL" --role "Cognitive Services OpenAI User" --scope "$FOUNDRY_ID" --output none || true
+# OpenAI User cannot call agents. Foundry User includes agents/write.
+az role assignment create --assignee "$PRINCIPAL" --role "Foundry User" --scope "$FOUNDRY_ID" --output none || true
 az role assignment create --assignee "$PRINCIPAL" --role "Cognitive Services User" --scope "$SAFETY_ID" --output none || true
 
 MCP_TOKEN="$(openssl rand -hex 32)"
