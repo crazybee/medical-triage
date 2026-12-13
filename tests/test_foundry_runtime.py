@@ -252,6 +252,25 @@ def test_output_screen_is_skipped_without_an_endpoint() -> None:
     assert screen_output("rest at home", "") is None
 
 
+def test_mcp_tool_stores_auth_on_a_project_connection() -> None:
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "deploy_foundry.py"
+    spec = importlib.util.spec_from_file_location("deploy_foundry", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    tool = module._mcp_tool("https://example.test/mcp", "triage-mcp", ("lookup_clinical_terms",))
+    payload = tool.as_dict()
+
+    assert payload["project_connection_id"] == "triage-mcp"
+    assert payload["server_url"] == "https://example.test/mcp"
+    assert "headers" not in payload
+    assert "token" not in str(payload)
+
+
 def test_golden_set_matches_the_local_rules() -> None:
     results = asyncio.run(evaluate_cases(settings=Settings()))
 

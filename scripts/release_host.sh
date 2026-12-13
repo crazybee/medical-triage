@@ -114,6 +114,7 @@ az containerapp ingress update \
 
 echo "mcp_url=https://${FQDN}/mcp"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "::add-mask::${MCP_TOKEN}"
   echo "mcp_url=https://${FQDN}/mcp" >> "$GITHUB_OUTPUT"
   echo "mcp_token=${MCP_TOKEN}" >> "$GITHUB_OUTPUT"
 fi

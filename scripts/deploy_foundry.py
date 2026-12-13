@@ -11,8 +11,11 @@ them as connected agents. The script then smoke-calls the orchestrator.
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,17 +29,92 @@ from agents.catalog import (  # noqa: E402
     specialist_names,
 )
 
+MCP_CONNECTION = "triage-mcp"
 
-def _mcp_tool(url: str, token: str, allowed: tuple[str, ...]):
+
+def _mcp_tool(url: str, connection_id: str, allowed: tuple[str, ...]):
     from azure.ai.projects.models import MCPTool
 
     return MCPTool(
         server_label="triage-tools",
         server_url=url,
-        headers={"Authorization": f"Bearer {token}"},
+        project_connection_id=connection_id,
         allowed_tools=list(allowed),
         require_approval="never",
     )
+
+
+def _ensure_mcp_connection(
+    account: str,
+    resource_group: str,
+    project: str,
+    url: str,
+    token: str,
+) -> str:
+    """Store the MCP bearer token in a project connection.
+
+    Foundry rejects Authorization headers on an agent definition. The connection
+    holds the header and is referenced by name from the MCP tool.
+    """
+    subscription = subprocess.check_output(
+        ["az", "account", "show", "--query", "id", "-o", "tsv"],
+        text=True,
+    ).strip()
+    arm_path = (
+        f"/subscriptions/{subscription}/resourceGroups/{resource_group}"
+        f"/providers/Microsoft.CognitiveServices/accounts/{account}"
+        f"/projects/{project}/connections/{MCP_CONNECTION}"
+    )
+    body = {
+        "properties": {
+            "authType": "CustomKeys",
+            "category": "RemoteTool",
+            "target": url,
+            "credentials": {"keys": {"Authorization": f"Bearer {token}"}},
+            "metadata": {},
+        }
+    }
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as handle:
+        json.dump(body, handle)
+        body_path = handle.name
+    try:
+        result = subprocess.run(
+            [
+                "az",
+                "rest",
+                "--method",
+                "put",
+                "--url",
+                f"https://management.azure.com{arm_path}?api-version=2025-04-01-preview",
+                "--body",
+                f"@{body_path}",
+                "--query",
+                "name",
+                "-o",
+                "tsv",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        os.remove(body_path)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "MCP connection create failed").replace(
+            token, "***"
+        )
+        raise SystemExit(detail)
+    return MCP_CONNECTION
+
+
+def _project_parts(endpoint: str) -> tuple[str, str]:
+    trimmed = endpoint.rstrip("/")
+    host, separator, path = trimmed.partition("/api/projects/")
+    account = host.split("//", 1)[-1].split(".", 1)[0]
+    project = path.split("/", 1)[0] if separator else ""
+    if not account or not project:
+        raise SystemExit("FOUNDRY_PROJECT_ENDPOINT must be a Foundry project URL")
+    return account, project
 
 
 def _a2a_tool(project_endpoint: str, name: str):
@@ -80,11 +158,19 @@ def _publish(client, name: str, instructions: str, model: str, tools: list) -> N
     )
 
 
-def deploy(endpoint: str, model: str, mcp_url: str, mcp_token: str) -> None:
+def deploy(
+    endpoint: str,
+    model: str,
+    mcp_url: str,
+    mcp_token: str,
+    resource_group: str,
+) -> None:
     """Upsert specialists, then the orchestrator that calls them."""
     from azure.ai.projects import AIProjectClient
     from azure.identity import DefaultAzureCredential
 
+    account, project = _project_parts(endpoint)
+    connection = _ensure_mcp_connection(account, resource_group, project, mcp_url, mcp_token)
     credential = DefaultAzureCredential()
     client = AIProjectClient(endpoint=endpoint, credential=credential, allow_preview=True)
     try:
@@ -92,7 +178,7 @@ def deploy(endpoint: str, model: str, mcp_url: str, mcp_token: str) -> None:
             name = str(spec["name"])
             raw_tools = spec["mcp_tools"]
             allowed = tuple(str(item) for item in raw_tools) if isinstance(raw_tools, tuple) else ()
-            tools = [_mcp_tool(mcp_url, mcp_token, allowed)] if allowed else []
+            tools = [_mcp_tool(mcp_url, connection, allowed)] if allowed else []
             _publish(
                 client,
                 name,
@@ -139,11 +225,12 @@ def main() -> None:
     args = parser.parse_args()
     endpoint = os.environ.get("FOUNDRY_PROJECT_ENDPOINT", "").strip()
     model = os.environ.get("FOUNDRY_MODEL", "").strip()
-    if not endpoint or not model or not args.mcp_token:
+    resource_group = os.environ.get("FOUNDRY_RG", "").strip()
+    if not endpoint or not model or not resource_group or not args.mcp_token:
         raise SystemExit(
-            "FOUNDRY_PROJECT_ENDPOINT, FOUNDRY_MODEL, and TRIAGE_MCP_TOKEN are required"
+            "FOUNDRY_PROJECT_ENDPOINT, FOUNDRY_MODEL, FOUNDRY_RG, and TRIAGE_MCP_TOKEN are required"
         )
-    deploy(endpoint, model, args.mcp_url, args.mcp_token)
+    deploy(endpoint, model, args.mcp_url, args.mcp_token, resource_group)
 
 
 if __name__ == "__main__":

@@ -40,6 +40,7 @@ jobs:
         env:
           FOUNDRY_PROJECT_ENDPOINT: ${{ vars.FOUNDRY_PROJECT_ENDPOINT }}
           FOUNDRY_MODEL: gpt-4.1-mini
+          FOUNDRY_RG: ${{ vars.FOUNDRY_RESOURCE_GROUP }}
           TRIAGE_MCP_TOKEN: ${{ steps.host.outputs.mcp_token }}
         run: |
           python -m pip install --upgrade pip
