@@ -179,6 +179,10 @@ SPECIALTY_RULES: dict[str, frozenset[str]] = {
 # Vulnerable bands get bumped one urgency level when the presentation is mild.
 VULNERABLE_AGE_BANDS: tuple[tuple[int, int], ...] = ((0, 1), (75, 130))
 
+# Intake asks for pregnancy status in this age band when gender is female
+# and the history does not already say so. It does not change urgency.
+REPRODUCTIVE_AGE_BAND: tuple[int, int] = (12, 55)
+
 # Comorbidities that make a seemingly mild presentation worth a human look.
 HIGH_RISK_HISTORY: frozenset[str] = frozenset(
     {
@@ -216,6 +220,22 @@ def is_vulnerable_age(age: int | None) -> bool:
     if age is None:
         return False
     return any(low <= age <= high for low, high in VULNERABLE_AGE_BANDS)
+
+
+def pregnancy_status_unconfirmed(age: int | None, gender: str | None, history: list[str]) -> bool:
+    """True when intake should ask a clinician to confirm pregnancy status.
+
+    The check applies only when gender is female and age is inside
+    ``REPRODUCTIVE_AGE_BAND``. History that already mentions pregnancy counts
+    as recorded. Any other gender, or a missing age or gender, does not.
+    """
+    if gender != "female" or age is None:
+        return False
+    low, high = REPRODUCTIVE_AGE_BAND
+    if not (low <= age <= high):
+        return False
+    text = " ".join(history).lower()
+    return "pregnant" not in text and "pregnancy" not in text
 
 
 def actions_for(urgency: Urgency, specialty: str) -> list[str]:

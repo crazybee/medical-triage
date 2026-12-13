@@ -21,6 +21,7 @@ def test_openapi_uses_the_sample_encounter(client: TestClient) -> None:
         "patient_id": "p-100",
         "symptoms": "Sudden slurred speech and face drooping",
         "age": 66,
+        "gender": "female",
         "channel": "web",
         "history": ["takes an anticoagulant"],
     }

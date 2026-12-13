@@ -65,6 +65,7 @@ async def evaluate_cases(
             patient_id=case["patient_id"],
             symptoms=case["symptoms"],
             age=case.get("age"),
+            gender=case.get("gender"),
             channel=case.get("channel", "web"),
             history=list(case.get("history") or []),
         )

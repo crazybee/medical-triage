@@ -48,7 +48,12 @@ def build_agents(
     @tool
     def lookup_clinical_terms(symptoms: str) -> str:
         """Match symptom text to the demo clinical phrase list. Returns JSON."""
-        result = safe_lookup(symptoms, history=list(request.history), age=request.age)
+        result = safe_lookup(
+            symptoms,
+            history=list(request.history),
+            age=request.age,
+            gender=None if request.gender is None else request.gender.value,
+        )
         if not result["ok"]:
             log.failures.append(str(result.get("error", "lookup failed")))
         return json.dumps(result)
@@ -138,9 +143,11 @@ async def run_workflow(
     workflow = SequentialBuilder(participants=agents, output_from="all").build()
     history = "; ".join(request.history) if request.history else "none"
     age = "unknown" if request.age is None else str(request.age)
+    gender = "unknown" if request.gender is None else request.gender.value
     prompt = render_case(
         request.symptoms,
         age=age,
+        gender=gender,
         channel=request.channel.value,
         history=history,
         correlation_id=correlation_id,

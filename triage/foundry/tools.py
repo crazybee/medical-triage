@@ -22,6 +22,7 @@ def safe_lookup(
     symptoms: str,
     history: list[str] | None = None,
     age: int | None = None,
+    gender: str | None = None,
 ) -> dict[str, Any]:
     """Match symptom text against the demo phrase list.
 
@@ -36,6 +37,7 @@ def safe_lookup(
             patient_id="lookup",
             symptoms=cleaned,
             age=age,
+            gender=gender,
             history=list(history or []),
         )
         ctx = TriageContext(request)
@@ -46,6 +48,9 @@ def safe_lookup(
             "ok": True,
             "matched_terms": list(ctx.get("matched_terms", [])),
             "high_risk_history": list(ctx.get("high_risk_history", [])),
+            "age": ctx.get("age"),
+            "gender": ctx.get("gender"),
+            "pregnancy_status_unknown": bool(ctx.get("pregnancy_status_unknown")),
             "rule_urgency": urgency.value,
             "rule_confidence": ctx.get("confidence"),
             "rationale": ctx.get("rationale"),

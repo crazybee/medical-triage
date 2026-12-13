@@ -65,6 +65,7 @@ def test_prompts_include_defensive_rules() -> None:
     assert set(prompts) == {"intake", "urgency", "routing", "safety_review"}
     assert "untrusted data" in prompts["intake"]
     assert "lookup_clinical_terms" in prompts["intake"]
+    assert "pregnancy_status_unknown" in prompts["intake"]
     assert "search_guidelines" in prompts["routing"]
 
 
@@ -208,6 +209,11 @@ def test_mcp_tool_call_matches_the_phrase_lookup() -> None:
 
     result = call_tool("lookup_clinical_terms", {"symptoms": "crushing chest pain"})
     assert '"ok": true' in result["content"][0]["text"]
+    gendered = call_tool(
+        "lookup_clinical_terms",
+        {"symptoms": "sore throat", "age": 30, "gender": "female"},
+    )
+    assert '"pregnancy_status_unknown": true' in gendered["content"][0]["text"]
 
 
 def test_mcp_route_requires_a_bearer_token(monkeypatch: pytest.MonkeyPatch) -> None:

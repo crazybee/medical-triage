@@ -141,10 +141,13 @@ Score the checked-in cases: `python scripts/evaluate.py`
   "patient_id": "p-100",
   "symptoms": "Sudden slurred speech and face drooping",
   "age": 66,
+  "gender": "female",
   "channel": "web",
   "history": ["takes an anticoagulant"]
 }
 ```
+
+`gender` is optional: `female`, `male`, `other`, or `unknown`. Intake records it next to age. When gender is `female` and age is 12 to 55, and the history does not already mention pregnancy, intake sets `pregnancy_status_unknown` and the safety review asks a clinician to confirm pregnancy status. Urgency stays whatever the symptoms scored. The p-100 example is 66, so that check does not apply.
 
 Local mode answers from the phrase lists. Slurred speech and face drooping are emergency terms, the specialty is neurology, and an anticoagulant is high-risk history, so the case is escalated for a clinician:
 

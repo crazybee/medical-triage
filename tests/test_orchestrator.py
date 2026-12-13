@@ -49,6 +49,47 @@ def test_vulnerable_age_raises_urgency(pipeline: TriagePipeline) -> None:
     assert "vulnerable age band" in decision.rationale
 
 
+def test_female_reproductive_age_asks_for_pregnancy_status(pipeline: TriagePipeline) -> None:
+    decision = run(
+        pipeline,
+        symptoms="Sore throat and runny nose for three days",
+        age=30,
+        gender="female",
+    )
+
+    assert decision.urgency is Urgency.STANDARD
+    assert decision.escalation_required is True
+    assert "pregnancy status not recorded" in decision.rationale
+    intake = decision.trace[0]
+    assert intake.data["gender"] == "female"
+    assert intake.data["pregnancy_status_unknown"] is True
+
+
+def test_recorded_pregnancy_is_not_asked_again(pipeline: TriagePipeline) -> None:
+    decision = run(
+        pipeline,
+        symptoms="Sore throat and runny nose for three days",
+        age=30,
+        gender="female",
+        history=["pregnant"],
+    )
+
+    assert decision.trace[0].data["pregnancy_status_unknown"] is False
+    assert "pregnancy status not recorded" not in decision.rationale
+
+
+def test_male_patient_skips_the_pregnancy_check(pipeline: TriagePipeline) -> None:
+    decision = run(
+        pipeline,
+        symptoms="Sore throat and runny nose for three days",
+        age=30,
+        gender="male",
+    )
+
+    assert decision.escalation_required is False
+    assert decision.trace[0].data["pregnancy_status_unknown"] is False
+
+
 def test_high_risk_history_forces_review(pipeline: TriagePipeline) -> None:
     decision = run(
         pipeline,

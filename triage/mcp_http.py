@@ -15,10 +15,20 @@ router = APIRouter(tags=["mcp"])
 _TOOLS: list[dict[str, Any]] = [
     {
         "name": "lookup_clinical_terms",
-        "description": "Match symptom text to the demo clinical phrase list. Returns JSON.",
+        "description": (
+            "Match symptom text to the demo clinical phrase list. "
+            "Pass age and gender when known so intake can record them. Returns JSON."
+        ),
         "inputSchema": {
             "type": "object",
-            "properties": {"symptoms": {"type": "string"}},
+            "properties": {
+                "symptoms": {"type": "string"},
+                "age": {"type": "integer"},
+                "gender": {
+                    "type": "string",
+                    "enum": ["female", "male", "other", "unknown"],
+                },
+            },
             "required": ["symptoms"],
         },
     },
@@ -38,7 +48,15 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Run one MCP tool and return an MCP tools/call result."""
     try:
         if name == "lookup_clinical_terms":
-            payload = safe_lookup(str(arguments.get("symptoms", "")))
+            raw_age = arguments.get("age")
+            age = None if raw_age is None or raw_age == "" else int(raw_age)
+            raw_gender = arguments.get("gender")
+            gender = None if raw_gender is None or raw_gender == "" else str(raw_gender)
+            payload = safe_lookup(
+                str(arguments.get("symptoms", "")),
+                age=age,
+                gender=gender,
+            )
         elif name == "search_guidelines":
             payload = query_guidelines(str(arguments.get("query", "")))
         else:

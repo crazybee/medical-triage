@@ -28,10 +28,21 @@ class IntakeAgent(BaseAgent):
             reverse=True,
         )
 
+        gender = request.gender.value if request.gender is not None else None
+        confirm_pregnancy = policy.pregnancy_status_unconfirmed(
+            request.age, gender, request.history
+        )
+        notes = f"matched {len(matched)} clinical term(s)"
+        if confirm_pregnancy:
+            notes += "; pregnancy status not recorded"
+
         findings: dict[str, Any] = {
             "normalized_symptoms": text,
             "matched_terms": matched,
             "high_risk_history": policy.high_risk_history(request.history),
-            "_notes": f"matched {len(matched)} clinical term(s)",
+            "age": request.age,
+            "gender": gender,
+            "pregnancy_status_unknown": confirm_pregnancy,
+            "_notes": notes,
         }
         return findings

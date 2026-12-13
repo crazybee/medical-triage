@@ -49,6 +49,13 @@ class SafetyReviewAgent(BaseAgent):
                 "high-risk history: " + ", ".join(findings["high_risk_history"])
             )
 
+        if findings.get("pregnancy_status_unknown"):
+            escalate = True
+            reasons.append(
+                "pregnancy status not recorded for a female patient aged "
+                f"{policy.REPRODUCTIVE_AGE_BAND[0]}-{policy.REPRODUCTIVE_AGE_BAND[1]}"
+            )
+
         if escalate:
             for action in policy.escalation_actions(urgency):
                 if action not in actions:

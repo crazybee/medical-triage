@@ -26,6 +26,15 @@ class Channel(str, Enum):
     CHAT = "chat"
 
 
+class Gender(str, Enum):
+    """Sex recorded at intake. Omitted when the caller does not know it."""
+
+    FEMALE = "female"
+    MALE = "male"
+    OTHER = "other"
+    UNKNOWN = "unknown"
+
+
 class TriageRequest(BaseModel):
     """One patient encounter submitted to the pipeline."""
 
@@ -35,6 +44,7 @@ class TriageRequest(BaseModel):
                 "patient_id": "p-100",
                 "symptoms": "Sudden slurred speech and face drooping",
                 "age": 66,
+                "gender": "female",
                 "channel": "web",
                 "history": ["takes an anticoagulant"],
             }
@@ -44,6 +54,7 @@ class TriageRequest(BaseModel):
     patient_id: str = Field(min_length=1, max_length=64)
     symptoms: str = Field(min_length=3, max_length=4000)
     age: int | None = Field(default=None, ge=0, le=130)
+    gender: Gender | None = None
     channel: Channel = Channel.WEB
     history: list[str] = Field(default_factory=list)
 

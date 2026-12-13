@@ -110,6 +110,11 @@ def apply_rule_overlay(
             "actions": actions,
             "confidence": confidence,
             "high_risk_history": policy.high_risk_history(list(request.history)),
+            "pregnancy_status_unknown": policy.pregnancy_status_unconfirmed(
+                request.age,
+                request.gender.value if request.gender is not None else None,
+                list(request.history),
+            ),
             "escalation_required": bool(failures) or model_unusable or bool(blocked_reason),
         }
     )

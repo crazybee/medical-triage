@@ -30,9 +30,11 @@ def invoke_orchestrator(settings: Settings, request: TriageRequest, correlation_
 
     history = "; ".join(request.history) if request.history else "none"
     age = "unknown" if request.age is None else str(request.age)
+    gender = "unknown" if request.gender is None else request.gender.value
     prompt = render_case(
         request.symptoms,
         age=age,
+        gender=gender,
         channel=request.channel.value,
         history=history,
         correlation_id=correlation_id,
