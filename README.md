@@ -109,6 +109,12 @@ Missing Foundry settings return 503. A rejected request returns 422.
 
 The overlay has the last word on emergency, clinician confirmation, and low confidence. Editing a prompt or a guideline file does not turn a red flag into a routine case.
 
+## Future work
+
+The phrase lists and markdown notes in this repository are lab fixtures so the demo can run without another service. In a production environment, the knowledge an agent retrieves should come from a source the clinical owner maintains and can stand behind: a reviewed guideline corpus, with a named publisher, a version, and an effective date. Foundry file search or a Foundry IQ index is the attachment point for that corpus, and the agent should cite the passage it used.
+
+The safety decision stays outside that corpus. Red-flag rules, clinician confirmation, and the labeled cases in `eval/cases.jsonl` remain a separate control, updated by the same clinical owner when the source material changes.
+
 ## Foundry mode
 
 ```powershell
